@@ -320,6 +320,10 @@ static bool accOverwrittenInLoop(ttng::MMAv5OpInterface mma, scf::ForOp forOp) {
 
 bool ttng::isAccMultibufferingPossible(ttng::MMAv5OpInterface mma,
                                        scf::ForOp forOp) {
+  // A runtime predicate can skip an overwrite MMA; treating the accumulator
+  // as unconditionally overwritten would advance/write the wrong buffer.
+  if (!matchPattern(mma.getPredicate(), m_One()))
+    return false;
   // If the accumulator is never overwritten in the loop, we can't multibuffer
   // it, as the overwrite point is the only place where we can swap the
   // buffer.
