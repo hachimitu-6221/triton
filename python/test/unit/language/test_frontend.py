@@ -2185,6 +2185,32 @@ def test_dot_fp16_accumulator():
     run_parser(fp16_acc_kernel)
 
 
+@pytest.mark.parametrize("acc_dtype", [tl.int16, tl.int32])
+def test_dot_fp16_acc_dtype_mismatch(acc_dtype):
+
+    @triton.jit
+    def kernel(acc_dtype: tl.constexpr):
+        c = tl.zeros([16, 16], dtype=acc_dtype)
+        a = tl.full([16, 16], 1, dtype=tl.float16)
+        b = tl.full([16, 16], 1, dtype=tl.float16)
+        tl.dot(a, b, c)
+
+    with pytest.raises(CompilationError, match="expected accumulator dtype float16 or float32"):
+        run_parser(kernel, args=(acc_dtype,))
+
+
+def test_dot_fp16_bad_out_dtype():
+
+    @triton.jit
+    def kernel():
+        a = tl.full([16, 16], 1, dtype=tl.float16)
+        b = tl.full([16, 16], 1, dtype=tl.float16)
+        tl.dot(a, b, out_dtype=tl.int32)
+
+    with pytest.raises(CompilationError, match="expected accumulator dtype float16 or float32"):
+        run_parser(kernel)
+
+
 def test_dot_acc_dtype_mismatch():
 
     @triton.jit

@@ -1655,6 +1655,10 @@ class TritonSemantic(Generic[TensorTy]):
             _0 = self.builder.get_fp64(0)
             ret_scalar_ty = tl.float64
         else:
+            assert out_dtype.is_fp16() or out_dtype.is_fp32(), (
+                f"expected accumulator dtype float16 or float32 for {lhs.dtype} operands, "
+                f"got {out_dtype}; use a float32 accumulator or cast the dot result"
+            )
             _0 = self.builder.get_fp16(0) if out_dtype.is_fp16() else self.builder.get_fp32(0)
             ret_scalar_ty = out_dtype
 
