@@ -298,6 +298,8 @@ public:
 
 // Remove loop-carried tensor dependencies if they are fed immediately into a
 // TMEM store by pulling the store into the previous iteration.
+static bool isConstBool(Value v, bool expected);
+
 class RotateTMEMStoreInLoop : public OpRewritePattern<ttng::TMEMStoreOp> {
 public:
   using OpRewritePattern::OpRewritePattern;
@@ -313,6 +315,10 @@ public:
         !forOp.isDefinedOutsideOfLoop(store.getDst())) {
       return failure();
     }
+    // A runtime predicate can skip both stores. Rotating them and replacing
+    // the loop-carried value with a TMEM load would then read stale TMEM.
+    if (!isConstBool(store.getPred(), true))
+      return failure();
     auto getAsLoopArg = [&](Value v) -> BlockArgument {
       auto arg = dyn_cast<BlockArgument>(v);
       if (arg && arg.getOwner() == forOp.getBody())
