@@ -752,6 +752,56 @@ private:
   };
 };
 
+// For `uniform | range`, if the uniform operand is constant along the
+// dimension and has zeros in the low log2(C) bits (divisible by C), and the
+// range operand's C-element groups are contiguous and aligned to C, OR only
+// changes the high bits. Each group is then the contiguous sequence
+// `base, base | 1, ..., base | (C - 1)`.
+class OrIOpAxisInfoVisitor final
+    : public BinaryOpVisitorImpl<arith::OrIOp> {
+public:
+  using BinaryOpVisitorImpl<arith::OrIOp>::BinaryOpVisitorImpl;
+
+private:
+  static int64_t getDimSize(arith::OrIOp op, int dim) {
+    if (auto ty = dyn_cast<RankedTensorType>(op.getType()))
+      return ty.getShape()[dim];
+    return 1;
+  }
+
+  static bool isAlignedDisjointOr(const AxisInfo &uniform,
+                                  const AxisInfo &range, int dim,
+                                  int64_t extent) {
+    int64_t contiguity = range.getContiguity(dim);
+    if (contiguity <= 1 || contiguity > extent ||
+        (contiguity & (contiguity - 1)) != 0)
+      return false;
+    return uniform.getConstancy(dim) == extent &&
+           uniform.getDivisibility(dim) >= contiguity &&
+           range.getDivisibility(dim) >= contiguity;
+  }
+
+  int64_t getContiguity(arith::OrIOp op, const AxisInfo &lhs,
+                        const AxisInfo &rhs, int dim) override {
+    int64_t extent = getDimSize(op, dim);
+    int64_t contiguity = 1;
+    if (isAlignedDisjointOr(lhs, rhs, dim, extent))
+      contiguity = std::max(contiguity, rhs.getContiguity(dim));
+    if (isAlignedDisjointOr(rhs, lhs, dim, extent))
+      contiguity = std::max(contiguity, lhs.getContiguity(dim));
+    return contiguity;
+  }
+
+  int64_t getDivisibility(arith::OrIOp op, const AxisInfo &lhs,
+                          const AxisInfo &rhs, int dim) override {
+    int64_t extent = getDimSize(op, dim);
+    if (isAlignedDisjointOr(lhs, rhs, dim, extent) ||
+        isAlignedDisjointOr(rhs, lhs, dim, extent))
+      return gcd(lhs.getDivisibility(dim), rhs.getDivisibility(dim));
+    return 1;
+  }
+};
+
 class SplatOpAxisInfoVisitor final
     : public AxisInfoVisitorImpl<triton::SplatOp> {
 public:
@@ -1258,7 +1308,7 @@ AxisInfoAnalysis::AxisInfoAnalysis(DataFlowSolver &solver)
   visitors.append<ReshapeOpAxisInfoVisitor>();
   visitors.append<CmpOpAxisInfoVisitor<arith::CmpIOp>>();
   visitors.append<BinaryOpVisitorImpl<arith::AndIOp>,
-                  BinaryOpVisitorImpl<arith::OrIOp>,
+                  OrIOpAxisInfoVisitor,
                   BinaryOpVisitorImpl<arith::XOrIOp>>();
   visitors.append<SelectOpAxisInfoVisitor<mlir::arith::SelectOp>>();
   visitors.append<ShLIOpAxisInfoVisitor, ShROpAxisInfoVisitor<arith::ShRUIOp>,
