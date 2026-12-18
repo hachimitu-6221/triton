@@ -752,6 +752,67 @@ private:
   };
 };
 
+// A low-bit mask (2^k - 1) preserves contiguity up to the smaller of the
+// operand's divisibility and the mask width. For a group of length C with
+// group start divisible by D, `(x & (2^k - 1))` is contiguous for groups of
+// gcd(C, D, 2^k) elements and the group bases are multiples of that value.
+class AndIOpAxisInfoVisitor final
+    : public BinaryOpVisitorImpl<arith::AndIOp> {
+public:
+  using BinaryOpVisitorImpl<arith::AndIOp>::BinaryOpVisitorImpl;
+
+private:
+  // Return the constant if it is a mask of the form 2^k - 1 (including 0).
+  static std::optional<APInt> getLowBitMask(const AxisInfo &info) {
+    const auto &constant = info.getConstantValue();
+    if (!constant || constant->isAllOnes())
+      return std::nullopt;
+    APInt next = *constant + 1;
+    if (!next.isPowerOf2())
+      return std::nullopt;
+    return *constant;
+  }
+
+  static int64_t getLowBitMaskSize(const APInt &mask) {
+    unsigned shift = (~mask).countr_zero();
+    if (shift >= 63)
+      return kMaxDivisor;
+    return int64_t{1} << shift;
+  }
+
+  static int64_t getContiguityWithMask(const AxisInfo &value,
+                                       const APInt &mask, int dim) {
+    return gcd(value.getContiguity(dim), value.getDivisibility(dim),
+               getLowBitMaskSize(mask));
+  }
+
+  int64_t getContiguity(arith::AndIOp op, const AxisInfo &lhs,
+                        const AxisInfo &rhs, int dim) override {
+    if (rhs.getConstantValue() && rhs.getConstantValue()->isAllOnes())
+      return lhs.getContiguity(dim);
+    if (lhs.getConstantValue() && lhs.getConstantValue()->isAllOnes())
+      return rhs.getContiguity(dim);
+    if (auto mask = getLowBitMask(rhs))
+      return getContiguityWithMask(lhs, *mask, dim);
+    if (auto mask = getLowBitMask(lhs))
+      return getContiguityWithMask(rhs, *mask, dim);
+    return 1;
+  }
+
+  int64_t getDivisibility(arith::AndIOp op, const AxisInfo &lhs,
+                          const AxisInfo &rhs, int dim) override {
+    if (rhs.getConstantValue() && rhs.getConstantValue()->isAllOnes())
+      return lhs.getDivisibility(dim);
+    if (lhs.getConstantValue() && lhs.getConstantValue()->isAllOnes())
+      return rhs.getDivisibility(dim);
+    if (auto mask = getLowBitMask(rhs))
+      return getContiguityWithMask(lhs, *mask, dim);
+    if (auto mask = getLowBitMask(lhs))
+      return getContiguityWithMask(rhs, *mask, dim);
+    return 1;
+  }
+};
+
 class SplatOpAxisInfoVisitor final
     : public AxisInfoVisitorImpl<triton::SplatOp> {
 public:
@@ -1257,7 +1318,7 @@ AxisInfoAnalysis::AxisInfoAnalysis(DataFlowSolver &solver)
   visitors.append<ExpandDimsOpAxisInfoVisitor>();
   visitors.append<ReshapeOpAxisInfoVisitor>();
   visitors.append<CmpOpAxisInfoVisitor<arith::CmpIOp>>();
-  visitors.append<BinaryOpVisitorImpl<arith::AndIOp>,
+  visitors.append<AndIOpAxisInfoVisitor,
                   BinaryOpVisitorImpl<arith::OrIOp>,
                   BinaryOpVisitorImpl<arith::XOrIOp>>();
   visitors.append<SelectOpAxisInfoVisitor<mlir::arith::SelectOp>>();
